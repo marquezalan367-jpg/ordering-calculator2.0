@@ -783,7 +783,7 @@ function loadReportRows(){
  b.store=stores.length===1?stores[0]:meta.store
  b.date=dates.length===1?dates[0]:meta.date
  b.multiple=stores.length>1||dates.length>1
- b.rows=rows;b.filter='all';b.search=''
+ b.rows=rows;b.filter='catalog';b.search=''
  drawReview();window.scrollTo(0,0)
 }
 function reportWarnings(){
@@ -836,16 +836,20 @@ function drawReview(){
  main.innerHTML=`<div class=line><h1>Review inventory</h1><button onclick="cancelImport()">Cancel</button></div>
  <section><small>${esc(b.file)} · ${esc(b.sheets[b.sheet].name)}</small>
  <div class=grid><label>Report store<input id=reportStore value="${esc(b.store)}" oninput="batch.store=this.value.trim();updateReview()"></label><label>Report date<input id=reportDate type=date value="${esc(b.date)}" onchange="batch.date=this.value;updateReview()"></label></div>
- ${b.grid.summary?'<p>'+esc(b.grid.summary)+'</p>':''}<p id=alerts></p><small>Only checked rows will be saved. Counts replace existing values. Confirming an ignored item remembers that choice.</small>
+ <p id=catalogSummary></p><p id=alerts></p><small>Only checked rows are applied. Missing products keep their current counts.</small>
  <div class=line><button onclick="checkSaved()">Select saved matches</button><button onclick="if(confirm('Discard this review and remap columns?')){batch.rows=null;showColumns(batch.start)}">Columns</button></div>
  <input type=search placeholder="Search report" aria-label="Search report" value="${esc(b.search)}" oninput="batch.search=this.value;showFiltered()">
- <select aria-label="Filter report" onchange="batch.filter=this.value;showFiltered()">${['all','unmatched','duplicates','selected','ignored'].map(x=>`<option ${x===b.filter?'selected':''} value="${x}">${x[0].toUpperCase()+x.slice(1)}</option>`).join('')}</select></section>
+ <select aria-label="Filter report" onchange="batch.filter=this.value;showFiltered()">${['catalog','selected','duplicates','unmatched','ignored','all'].map(x=>`<option ${x===b.filter?'selected':''} value="${x}">${x==='catalog'?'My products only':x==='all'?'All report items':x[0].toUpperCase()+x.slice(1)}</option>`).join('')}</select></section>
  <div id=importRows></div><div class="dock importDock"><strong id=selected></strong><div class=line><button id=saveMaps onclick="applyInventory(true)">Save mappings only</button><button class=red id=applyInventory onclick="applyInventory()">Apply inventory</button></div></div>`
  updateReview();showFiltered()
 }
 function showFiltered(){
  const b=batch
- const visible=b.rows.map((r,i)=>[r,i]).filter(([r])=>itemKey([r.name,r.code,byID(r.id)?.name].join(' ')).includes(itemKey(b.search))&&({all:true,unmatched:!r.id,duplicates:r.duplicate,selected:r.checked,ignored:r.id==='ignore'})[b.filter])
+ const visible=b.rows.map((r,i)=>[r,i]).filter(([r])=>itemKey([r.name,r.code,byID(r.id)?.name].join(' ')).includes(itemKey(b.search))&&({catalog:!!byID(r.id),all:true,unmatched:!r.id,duplicates:r.duplicate,selected:r.checked,ignored:r.id==='ignore'})[b.filter])
+ if(b.filter==='catalog'){
+ const products=sortedProducts(),rank=new Map(cats.flatMap(c=>products.filter(p=>p.cat===c)).map((p,i)=>[p.id,i]))
+ visible.sort(([a],[b])=>rank.get(a.id)-rank.get(b.id))
+ }
  b.visible=visible
  b.offset=0;find('importRows').innerHTML=''
  moreRows()
@@ -853,14 +857,14 @@ function showFiltered(){
 function moreRows(){
  const b=batch
  find('moreRows')?.remove()
- find('importRows').insertAdjacentHTML('beforeend',b.visible.slice(b.offset,b.offset+50).map(([r,i])=>`<section class=importRow id="ir${i}"><div class=line><strong>${esc(r.name||'No item name')}</strong><small>#${esc(r.code||'—')}</small></div>
- <small>Report · ${esc([r.raw||'Missing quantity',r.originalUnit,r.store&&'Store '+r.store,r.date].filter(Boolean).join(' '))}</small>
+ find('importRows').insertAdjacentHTML('beforeend',b.visible.slice(b.offset,b.offset+50).map(([r,i])=>`<section class=importRow id="ir${i}"><div class=line><strong>${esc(byID(r.id)?.name||r.name||'No item name')}</strong><small>#${esc(r.code||'—')}</small></div>
+ <small>${byID(r.id)?esc(r.name)+' · ':''}Report · ${esc([r.raw||'Missing quantity',r.originalUnit,r.store&&'Store '+r.store,r.date].filter(Boolean).join(' '))}</small>
  ${locationDetails(r,i)}<label>Ordering product<select onchange="changeRow(${i},'id',this.value)">${options(r.id)}</select></label>
  ${r.id==='ignore'?'':`<div class=grid><label>Quantity<input type=text inputmode=decimal value="${esc(r.qty)}" oninput="changeRow(${i},'qty',this.value)"></label><label>Unit<select onchange="changeRow(${i},'unit',this.value)"><option value="">Choose unit</option>${Object.entries(unitNames).map(([k,v])=>`<option ${k===r.unit?'selected':''} value="${k}">${v}</option>`).join('')}</select></label></div>`}
  <div class=detail></div><div class=line><label class=check><input type=checkbox onchange="selectRow(${i},this.checked)">${r.id==='ignore'?'Remember ignore':'Include'}</label>${byID(r.id)?`<button onclick="packDialog('${r.id}',true)">Case factors</button>`:''}</div></section>`).join(''))
  b.offset+=50
  if(b.offset<b.visible.length)find('importRows').insertAdjacentHTML('beforeend','<button id=moreRows onclick="moreRows()">Show more</button>')
- if(!b.visible.length)find('importRows').innerHTML='<section>No matching rows.</section>'
+ if(!b.visible.length)find('importRows').innerHTML=b.filter==='catalog'&&!b.search?'<section>No catalog matches. Set up your inventory mappings under Products or choose Unmatched to link a report item.</section>':'<section>No matching rows.</section>'
  updateReview()
 }
 function updateReview(){
@@ -868,12 +872,11 @@ function updateReview(){
  for(const r of b.rows)for(const k of keys(r))counts.set(k,(counts.get(k)||0)+1)
  const alerts=reportWarnings()
  find('alerts').innerHTML=alerts.map(v=>'<small class=warning>'+esc(v)+'</small>').join('')
- let selected=0,unmatched=0,dups=0
+ let selected=0,dups=0;const matched=new Set()
  b.rows.forEach((r,i)=>{
  const a=info(r),el=find('ir'+i)
  r.duplicate=keys(r).some(k=>counts.get(k)>1)
- if(r.duplicate)dups++
- if(!r.id)unmatched++
+ if(a.p){matched.add(a.p.id);if(r.duplicate)dups++}
  if(a.reason&&r.id!=='ignore')r.checked=false
  if(r.checked)selected++
  if(!el)return
@@ -884,11 +887,12 @@ function updateReview(){
  (a.p?`<div class=line><b>${a.cases==null?'—':Number(a.cases.toPrecision(12))} cases</b><small>On hand · ${esc(a.current===''?'Uncounted':a.current)}</small></div>${a.factor&&r.unit!=='cs'?'<small>'+a.factor+' '+r.unit+' / case</small>':''}`:'')+
  (a.reason?'<small>'+a.reason+'</small>':a.same?'<small>Unchanged · save mapping only</small>':a.current!==''?'<small class=warning>Replaces existing count</small>':'')
  })
- find('selected').innerHTML=selected+' selected<small>'+unmatched+' unmatched · '+dups+' flagged duplicates</small>'
+ find('catalogSummary').textContent=matched.size+' of '+state.products.length+' catalog products matched.'+(matched.size<state.products.length?' Check Unmatched for missing items.':'')
+ find('selected').innerHTML=selected+' selected<small>'+matched.size+' matched'+(dups?' · '+dups+' duplicates':'')+'</small>'
  find('saveMaps').disabled=find('applyInventory').disabled=!selected
 }
 function checkSaved(){
- for(const r of batch.rows)if(!r.excluded&&!r.duplicate&&r.status.startsWith('Saved ')&&!info(r).reason)r.checked=true
+ for(const r of batch.rows)if(byID(r.id)&&!r.excluded&&!r.duplicate&&r.status.startsWith('Saved ')&&!info(r).reason)r.checked=true
  updateReview()
 }
 function rememberItem(maps,r){
