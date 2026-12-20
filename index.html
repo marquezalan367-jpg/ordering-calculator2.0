@@ -81,6 +81,9 @@ summary small{float:right;color:inherit}
 .compare .actions small{flex:1}
 dialog .entry{overflow-wrap:anywhere}
 .importDock #selected{display:flex;justify-content:space-between;align-items:center;max-width:100%;margin-bottom:5px}.importDock button{padding:6px;font-size:13px}.importDock .red{flex:1}#importRows{padding-bottom:35px}td{border:1px solid #ddd;padding:6px;white-space:nowrap}.importRow strong{overflow-wrap:anywhere}.importRow label,.detail,.detail small,#alerts small{margin-block:7px}.included{border-color:#188354}.importRow .grid,#reportStore, #reportDate{min-width:0}#importRows select,section select{max-width:100%}.importRow .detail{padding:8px;background:#f6f7f8;border-radius:8px}.importRow .detail .warning,#alerts .warning{padding:6px}#selected{max-width:48%;font-size:14px}#selected small{font-size:11px}
+.countDock{flex-wrap:nowrap;gap:6px}.countDock #resetDock{flex:none;color:var(--red);border-color:#df9aa4;background:#fff5f6;font-weight:700}.countDock button{white-space:nowrap}.countDock>div{min-width:0;overflow-wrap:anywhere}
+@media(max-width:480px){.countDock button{padding-inline:8px;font-size:13px}.countDock .red{flex:1}.countDock>div{max-width:23%;line-height:1.1}#total,#mini{font-size:12px}}
+@media(max-width:355px){.countDock{padding-inline:6px;gap:4px}.countDock button{padding-inline:6px;font-size:12px}}
 </style>
 <header><div class=wrap><div class=brand><b>$1K</b> Usage & Ordering</div><nav></nav></div></header>
 <main></main><dialog id=modal></dialog>
@@ -942,7 +945,7 @@ if(page===3){main.innerHTML+=`<section><label class=check><input type=checkbox $
 if(!page)main.innerHTML+='<section><div class=line><h2>Order details</h2><button class=red onclick="find(&quot;inventoryPicker&quot;).click()">Import Inventory</button><input id=inventoryPicker hidden type=file accept=".pdf,.xlsx,.xls,.xlsm,.csv,.ods,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.oasis.opendocument.spreadsheet" onchange="inventoryFile(this.files[0]);this.value=&quot;&quot;"></div><div class=grid>'+fields.map((f,i)=>i===1||f===null?'':(i===4?'</div><div class=line style="margin-top:14px"><h2>Projected sales</h2></div><div class="grid sales">':'')+`<label>${f}<input required ${i===0?'inputmode=numeric':i<4?'type=date':'type=number step=any min=0 inputmode=decimal'} value="${esc(state.draft.fields[i])}" oninput="state.draft.fields[${i}]=this.validity.valid?this.value:'';save();rows()"></label>`).join('')+'</div></section>'
 main.innerHTML+=page?`<section><div class=line><button onclick="sortMode()">${sorting?"Done":"Reorder Products"}</button><button class=red onclick="edit()">＋ Add product</button></div><div id=rows></div></section>`:
  `<section><div class=line><b id=progress></b><button id=resetCounts style="color:var(--red)" onclick="resetCounts()">Reset counts</button></div><div class=track><div id=fill></div></div><div class=line><button id=remaining onclick="toggleFilter()"></button><small style="flex:1">Blank = uncounted · 0 = none<br>Tap order quantity to override</small></div></section><div id=rows></div>
- <div class="dock line"><div><b id=total></b><small id=mini></small></div><button id=nextCount onmousedown="event.preventDefault()" ontouchstart="event.preventDefault();nextCountInput()" onclick="nextCountInput()">Next ↓</button><button class=red onclick="review()">Review order</button></div>`
+ <div class="dock line countDock"><div><b id=total></b><small id=mini></small></div><button id=resetDock aria-label="Reset counts" onclick="resetCounts()">Reset</button><button id=nextCount onmousedown="event.preventDefault()" ontouchstart="event.preventDefault();nextCountInput()" onclick="nextCountInput()">Next ↓</button><button class=red onclick="review()">Review order</button></div>`
 rows()}
 let lastInput
 main.addEventListener('focusin',e=>{if(e.target.id!=="nextCount")lastInput=e.target.dataset.id?e.target:null})
@@ -974,7 +977,7 @@ function resetCounts(){
  render()
 }
 function updateProgress(list){
- find('resetCounts').disabled=!list.some(p=>p.count!=='')&&!Object.keys(state.draft.overrides||{}).length&&!state.draft.imported?.length
+ find('resetDock').disabled=find('resetCounts').disabled=!list.some(p=>p.count!=='')&&!Object.keys(state.draft.overrides||{}).length&&!state.draft.imported?.length
  const n=list.filter(p=>p.count==='').length
  find('progress').textContent=(list.length-n)+' / '+list.length+' counted'
  find('fill').style.width=(list.length?100*(list.length-n)/list.length:0)+'%'
