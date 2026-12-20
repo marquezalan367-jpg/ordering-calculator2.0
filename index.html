@@ -751,6 +751,7 @@ function chooseSheet(n){
  const rows=batch.sheets[n].rows
  batch.sheet=n;batch.grid=rows
  showColumns(guessHeader(rows))
+ if(rows.summary)loadReportRows()
 }
 function showColumns(start){
  const b=batch,rows=b.grid,cols=detect(rows[start])
@@ -784,7 +785,7 @@ function loadReportRows(){
  b.date=dates.length===1?dates[0]:meta.date
  b.multiple=stores.length>1||dates.length>1
  b.rows=rows;b.filter='catalog';b.search=''
- drawReview();window.scrollTo(0,0)
+ drawReview();checkSaved();window.scrollTo(0,0)
 }
 function reportWarnings(){
  const b=batch,s=state.draft.fields[0].trim(),today=new Date(),local=new Date(today.getTime()-today.getTimezoneOffset()*60000).toISOString().slice(0,10)
@@ -836,8 +837,8 @@ function drawReview(){
  main.innerHTML=`<div class=line><h1>Review inventory</h1><button onclick="cancelImport()">Cancel</button></div>
  <section><small>${esc(b.file)} · ${esc(b.sheets[b.sheet].name)}</small>
  <div class=grid><label>Report store<input id=reportStore value="${esc(b.store)}" oninput="batch.store=this.value.trim();updateReview()"></label><label>Report date<input id=reportDate type=date value="${esc(b.date)}" onchange="batch.date=this.value;updateReview()"></label></div>
- <p id=catalogSummary></p><p id=alerts></p><small>Only checked rows are applied. Missing products keep their current counts.</small>
- <div class=line><button onclick="checkSaved()">Select saved matches</button><button onclick="if(confirm('Discard this review and remap columns?')){batch.rows=null;showColumns(batch.start)}">Columns</button></div>
+ <p id=catalogSummary></p><p id=alerts></p><small>Saved matches are preselected. Review counts before applying. Missing products keep their current counts.</small>
+ <div class=line><button onclick="checkSaved()">Reselect matches</button><button onclick="if(confirm('Discard this review and remap columns?')){batch.rows=null;showColumns(batch.start)}">Columns</button></div>
  <input type=search placeholder="Search report" aria-label="Search report" value="${esc(b.search)}" oninput="batch.search=this.value;showFiltered()">
  <select aria-label="Filter report" onchange="batch.filter=this.value;showFiltered()">${['catalog','selected','duplicates','unmatched','ignored','all'].map(x=>`<option ${x===b.filter?'selected':''} value="${x}">${x==='catalog'?'My products only':x==='all'?'All report items':x[0].toUpperCase()+x.slice(1)}</option>`).join('')}</select></section>
  <div id=importRows></div><div class="dock importDock"><strong id=selected></strong><div class=line><button id=saveMaps onclick="applyInventory(true)">Save mappings only</button><button class=red id=applyInventory onclick="applyInventory()">Apply inventory</button></div></div>`
@@ -859,9 +860,9 @@ function moreRows(){
  find('moreRows')?.remove()
  find('importRows').insertAdjacentHTML('beforeend',b.visible.slice(b.offset,b.offset+50).map(([r,i])=>`<section class=importRow id="ir${i}"><div class=line><strong>${esc(byID(r.id)?.name||r.name||'No item name')}</strong><small>#${esc(r.code||'—')}</small></div>
  <small>${byID(r.id)?esc(r.name)+' · ':''}Report · ${esc([r.raw||'Missing quantity',r.originalUnit,r.store&&'Store '+r.store,r.date].filter(Boolean).join(' '))}</small>
- ${locationDetails(r,i)}<label>Ordering product<select onchange="changeRow(${i},'id',this.value)">${options(r.id)}</select></label>
+ <details ${byID(r.id)&&!info(r).reason?'':'open'}><summary>Details &amp; corrections</summary>${locationDetails(r,i)}<label>Ordering product<select onchange="changeRow(${i},'id',this.value)">${options(r.id)}</select></label>
  ${r.id==='ignore'?'':`<div class=grid><label>Quantity<input type=text inputmode=decimal value="${esc(r.qty)}" oninput="changeRow(${i},'qty',this.value)"></label><label>Unit<select onchange="changeRow(${i},'unit',this.value)"><option value="">Choose unit</option>${Object.entries(unitNames).map(([k,v])=>`<option ${k===r.unit?'selected':''} value="${k}">${v}</option>`).join('')}</select></label></div>`}
- <div class=detail></div><div class=line><label class=check><input type=checkbox onchange="selectRow(${i},this.checked)">${r.id==='ignore'?'Remember ignore':'Include'}</label>${byID(r.id)?`<button onclick="packDialog('${r.id}',true)">Case factors</button>`:''}</div></section>`).join(''))
+ </details><div class=detail></div><div class=line><label class=check><input type=checkbox onchange="selectRow(${i},this.checked)">${r.id==='ignore'?'Remember ignore':'Include'}</label>${byID(r.id)?`<button onclick="packDialog('${r.id}',true)">Case factors</button>`:''}</div></section>`).join(''))
  b.offset+=50
  if(b.offset<b.visible.length)find('importRows').insertAdjacentHTML('beforeend','<button id=moreRows onclick="moreRows()">Show more</button>')
  if(!b.visible.length)find('importRows').innerHTML=b.filter==='catalog'&&!b.search?'<section>No catalog matches. Set up your inventory mappings under Products or choose Unmatched to link a report item.</section>':'<section>No matching rows.</section>'
@@ -934,6 +935,7 @@ main.innerHTML=`<div class=line><h1>${tabs[page]}</h1><small id=status>Saved on 
 main.innerHTML+=reminder()
 if(!page&&state.products.some(p=>!validRate(p.rate)))main.innerHTML+='<aside class=warning>Missing ordering rate. Set a rate in Products or apply one in Usage before saving.</aside>'
 if(!page&&!state.products.length)main.innerHTML+='<section><h2>Set up this device</h2><p>Paste a backup from your other calculator or choose a backup file.</p><button class=red onclick="transfer(true)">Paste backup</button><input aria-label="Restore backup" type=file accept=".json" onchange="restore(this.files[0])"></section>'
+if(!page&&state.products.length&&!state.inventoryMaps?.length)main.innerHTML+='<section class=line><b>Inventory setup</b><button onclick="pasteMappings()">Paste mappings</button></section>'
 if(page===1)main.innerHTML+='<section><button style="width:100%" onclick="manageMaps();scrollTo(0,0)">Manage Inventory Mappings</button></section>'
 if(page===2)return usagePage()
 if(page===3){main.innerHTML+=`<section><label class=check><input type=checkbox ${state.reminders?'checked':''} onchange="state.reminders=this.checked;state.remind=false;save();render()">Remind me to back up after product or usage changes</label><button onclick="rateHistory()">Rate history</button></section>`;main.innerHTML+='<section><h2>Device backups</h2><p>Products, usage settings, drafts and history are saved in this browser. Download a backup before clearing site data or switching devices.</p><div class=line><button onclick="transfer(false)">Copy backup</button><button onclick="transfer(true)">Paste backup</button><button onclick="backup()">Download backup</button><button onclick="document.getElementById(&quot;restore&quot;).click()">Restore backup</button><input id=restore type=file accept=".json" hidden onchange="restore(this.files[0]);this.value=&quot;&quot;"></div></section>';main.innerHTML+=state.history.map((o,i)=>`<section class=line><b>Store ${esc(o.fields[0])} · ${o.completedAt?"Completed "+esc(new Date(o.completedAt).toLocaleString()):esc(o.fields[1])}</b><button onclick="showOrder(${i})">View order</button><button onclick="duplicate(${i})">Duplicate</button></section>`).join('')||'<section class=empty>No completed orders yet</section>';return}
@@ -1089,4 +1091,18 @@ if(navigator.share){const btn=document.createElement('button');btn.textContent='
 modal.querySelector('#excel').onclick=()=>{let book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([...fields.map((f,i)=>i===1&&o.completedAt?['Completed',new Date(o.completedAt).toLocaleString()]:[f,i>=4?Number(o.fields[i]):o.fields[i]]).filter(row=>row[0]!==null),[],['Product','Category','Cases / $1K','Needed','On hand','Order','Excess','Recommended','Manual override'],...o.items.map(p=>[p.name,p.cat,+p.rate,p.needed,+p.count,p.order,p.excess,p.recommended??p.order,p.manual?"Yes":""])]),'Order');const sheet=book.Sheets.Order;sheet['!cols']=[26,22,23,22,12,12,22,18,18].map(wch=>({wch}))
 XLSX.writeFile(book,'Order-'+o.fields[1]+'.xlsx')};modal.showModal()}
 render()
+function openMappingList(){
+ if(!location.hash.startsWith('#mapping-list='))return
+ const encoded=location.hash.slice(14)
+ history.replaceState(null,'',location.pathname+location.search)
+ if(!state.products.length){alert('Open your existing calculator to paste the setup list. This browser has no saved products.');return}
+ if(modal.open)modal.close()
+ try{
+ const text=decodeURIComponent(encoded)
+ pasteMappings()
+ reviewMappings(text)
+ }catch{alert('Please paste the mapping list manually.')}
+}
+window.addEventListener('hashchange',openMappingList)
+openMappingList()
 </script></html>
