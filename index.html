@@ -63,6 +63,23 @@ summary small{float:right;color:inherit}
 #total{font-size:13px}
 .compare .actions{align-items:center}
 @media(max-width:370px){.dock .red{padding:8px}.dock button{padding:6px;font-size:13px}}
+.change{font-size:12px;padding:4px 6px;display:inline-block;border-radius:5px;font-weight:700;overflow-wrap:anywhere}
+.check{display:flex;align-items:center;gap:8px;min-height:44px;font-size:14px;margin:4px 0;border-radius:7px;padding:4px}
+.check strong,.sortrow b{flex:1;overflow-wrap:anywhere}
+.check input{flex:none;width:21px;height:21px;min-height:0;margin:0;accent-color:var(--red)}
+.confirmBar{background:white;position:sticky;bottom:-14px;padding:10px 0 14px;border-top:1px solid var(--line)}
+.confirmBar .line{margin-top:6px}
+.sortrow{padding-block:5px;border-bottom:1px solid var(--line);flex-wrap:nowrap;gap:5px;background:white}
+.sortrow button{min-width:44px;font-size:18px}
+.sortrow .grip{touch-action:none;user-select:none;-webkit-touch-callout:none;-webkit-user-select:none;cursor:grab;font-size:23px;padding:4px}
+.dragging{box-shadow:0 4px 14px #17182033;position:relative;z-index:4;background:#fff4f4}
+.item .quantity{border:0;min-height:44px;font-size:17px;font-weight:750;padding:2px;border-radius:8px}
+.quantity small{color:inherit;font-size:10px}
+.item .manual{outline:2px solid currentColor;outline-offset:-2px}
+.entry small,.entry p{overflow-wrap:anywhere}
+.compare .actions{flex-wrap:wrap}
+.compare .actions small{flex:1}
+dialog .entry{overflow-wrap:anywhere}
 </style>
 <header><div class=wrap><div class=brand><b>$1K</b> Usage & Ordering</div><nav></nav></div></header>
 <main></main><dialog id=modal></dialog>
@@ -98,21 +115,21 @@ function match(name){
 function proposals(){
  return state.usage.map(([name,d,w,r,s],i)=>{
  const p=match(name)
- if(!p||d==null||!(w>0&&s>0)||!Number.isFinite(r)||r===+p.rate)return null
+ if(!p||invalidUsage(state.usage[i]).length||(validRate(p.rate)&&r===+p.rate))return null
  return {p,r,i}
  }).filter(Boolean)
 }
 function usagePage(){
  const sales=state.usage.map(r=>r[4]),common=sales.every(x=>x===sales[0])?sales[0]:null
  const changes=proposals()
- main.innerHTML+=`<section><h2>Period net sales</h2><p>Set sales once for all usage calculations. Ordering rates change only when you apply them.</p>
+ main.innerHTML+=`<section><div class=line><h2>Period net sales</h2><button onclick="rateHistory()">Rate history</button></div>${periodField()}<p>Set sales once for all usage calculations. Ordering rates change only when you apply them.</p>
  <form class=line onsubmit="event.preventDefault();setPeriod()"><input style="flex:1" aria-label="Period net sales" id=period type=number min=0.00000001 step=any required inputmode=decimal placeholder="${sales.length?'Mixed amounts':'Net sales'}" value="${common??(sales.length?null:state.period)??''}"><button>Set sales</button></form>
  </section><section><div class=line><h2>Cases per $1K</h2><button class=red onclick="applyRates()" ${changes.length?'':'disabled'}>Update all ordering rates</button></div>
  <p><small>${changes.length} proposed changes · Only unique product matches with complete calculations can be applied.</small></p>
- <div class="compare cols"><span>Product</span><span>Calculated</span><span>Ordering</span></div>`+
+ <div class="compare cols"><span>Product</span><span>Proposed</span><span>Current</span></div>`+
  state.usage.map(([name,d,w,r,s],i)=>{
- const p=match(name),valid=d!=null&&w>0&&s>0
- return `<div class=compare><b>${esc(name)}</b><span>${valid?fixed(r):'—'}</span><span>${p?fixed(p.rate):'—'}</span><div class=actions>
+ const p=match(name),errors=invalidUsage(state.usage[i]),valid=!errors.length
+ return `<div class=compare><b>${esc(name)}</b><span>${valid?fixed(r):'—'}</span><span>${p&&validRate(p.rate)?fixed(p.rate):'—'}</span><div class=actions>${!valid?'<small class=warning>Check '+errors.join(', ')+'</small>':p?deltaTag(p.rate,r):''}
  ${!p?'<small>No unique match</small>':''}<button onclick="usageEdit(${i})">Edit</button>
  ${changes.some(x=>x.i===i)?`<button onclick="applyRates(${i})">Apply to ordering</button>`:p&&valid?'<small>In sync</small>':''}</div></div>`
  }).join('')+state.products.map((p,i)=>state.usage.some(r=>norm(r[0])===norm(p.name))?'':`<div class=compare><b>${esc(p.name)}</b><span>—</span><span>${fixed(p.rate)}</span><div class=actions><button onclick="usageEdit(-1,${i})">Add calculation</button></div></div>`).join('')+'</section>'
@@ -125,25 +142,179 @@ function setPeriod(){
  return [name,d,w,rate,s,rate==null?null:rate*(s/4)/1000]
  })
  if(next.some(r=>r.slice(1).some(x=>x!=null&&!Number.isFinite(x))))return alert('Check the sales amount.')
- state.period=s;state.usage=next;save();render()
+ next.forEach((row,i)=>recordCalculation(i,row,'Period sales'))
+ state.period=s;state.usage=next;changed()
+}
+const validRate=v=>v!=null&&String(v).trim()!==''&&Number.isFinite(+v)&&+v>=0
+const month=()=>new Date().toLocaleDateString(undefined,{year:'numeric',month:'long'})
+function periodLabel(){return state.ratePeriod?.trim()||month()}
+function periodField(){
+ return `<label style="margin:12px 0">Usage period<input maxlength=80 value="${esc(periodLabel())}" onchange="state.ratePeriod=this.value.trim();save();this.value=periodLabel()"></label>`
+}
+function invalidUsage([name,d,w,r,s]){
+ const errors=[]
+ if(!(Number.isFinite(s)&&s>0))errors.push('net sales')
+ if(!Number.isFinite(d)||d<0)errors.push('theoretical depletion')
+ if(!(Number.isFinite(w)&&w>0))errors.push('case weight')
+ if(!errors.length&&!validRate(r))errors.push('calculated rate')
+ return errors
+}
+function deltaInfo(a,b){
+ if(!validRate(b))return ['','No proposal']
+ if(!validRate(a))return ['need','Missing rate']
+ if(+a===0)return +b===0?['','0%']:['need','From zero']
+ const pct=100*((+b- +a)/+a),mag=Math.abs(pct)
+ return [mag>=40-1e-10?'need':mag>=20-1e-10?'surplus':'',(pct>0?'+':'')+pct.toFixed(2)+'%']
+}
+function deltaTag(a,b){
+ const [color,label]=deltaInfo(a,b)
+ return `<span class="change ${color}">${label}</span>`
+}
+function logRate(p,value,action){
+ if(!validRate(value))throw Error('Missing rate')
+ if(!validRate(p.rate)||+p.rate!==+value){
+ (state.rateLog??=[]).unshift({id:p.id,name:p.name,from:validRate(p.rate)?p.rate:null,to:String(value),when:new Date().toISOString(),period:periodLabel(),action})
+ p.rate=String(value)
+ }
+}
+function changed(){
+ if(state.reminders)state.remind=true
+ save();modal.close();render()
+}
+function reminder(){
+ if(!state.reminders||!state.remind)return ''
+ return '<aside class="warning line"><b>Changes saved. Back up this device?</b><button onclick="backup();dismissReminder()">Download</button><button onclick="dismissReminder()">Dismiss</button></aside>'
+}
+function dismissReminder(){state.remind=false;save();render()}
+function recordCalculation(index,next,action){
+ const old=state.usage[index]
+ if(old&&JSON.stringify(old)===JSON.stringify(next))return
+ const p=match(next[0])
+ ;(state.calculationLog??=[]).unshift({index,id:p?.id??null,name:next[0],from:old?.slice()??null,to:next.slice(),period:periodLabel(),when:new Date().toISOString(),action})
+}
+function calculationsHistory(){
+ modal.innerHTML='<div class=line><h2>Calculated rates</h2><button onclick="modal.close()">Close</button></div><button onclick="rateHistory()">Ordering rates</button>'+((state.calculationLog||[]).map((h,i)=>
+ `<div class=entry><b>${esc(h.name)}</b> · ${esc(h.action)}<small>${esc(new Date(h.when).toLocaleString())} · ${esc(h.period)}</small><p>${h.from&&!invalidUsage(h.from).length?fixed(h.from[3]):'—'} → ${invalidUsage(h.to).length?'—':fixed(h.to[3])}</p><small>Sales ${h.to[4]??'—'} · Depletion ${h.to[1]??'—'} · Case weight ${h.to[2]??'—'}</small>${h.from&&!invalidUsage(h.from).length? `<button onclick="restoreCalculation(${i})">Restore calculation</button>`:''}</div>`
+ ).join('')||'<p>Saved calculations will appear here.</p>')
+ modal.scrollTop=0
+}
+function restoreCalculation(i){
+ const h=state.calculationLog[i],now=state.usage[h.index]
+ if(!now||!h.from||invalidUsage(h.from).length)return
+ if(!confirm('Restore the previous calculation for '+now[0]+', including its sales, depletion and weight? Ordering rates stay unchanged.'))return
+ const row=[now[0],...h.from.slice(1)]
+ recordCalculation(h.index,row,'Restored')
+ state.usage[h.index]=row;changed()
+}
+function rateHistory(){
+ modal.innerHTML='<div class=line><h2>Ordering rate history</h2><button onclick="modal.close()">Close</button></div><button onclick="calculationsHistory()">Calculated rates</button>'+((state.rateLog||[]).map((x,i)=>{
+ const p=state.products.find(q=>q.id===x.id)
+ return `<div class=entry><b>${esc(x.name)}</b> · ${esc(x.action)}<small>${esc(new Date(x.when).toLocaleString())} · ${esc(x.period)}</small><p>${esc(x.from??'—')} → ${esc(x.to)}</p>${p&&validRate(x.from)&&(!validRate(p.rate)||+p.rate!==+x.from)?`<button onclick="restoreRate(${i})">Restore previous rate</button>`:!p?'Product removed':''}</div>`
+ }).join('')||'<p>Changes to ordering rates will appear here.</p>')
+ modal.showModal()
+}
+function restoreRate(i){
+ const h=state.rateLog[i],p=state.products.find(x=>x.id===h.id)
+ if(p&&validRate(h.from)&&confirm('Restore '+p.name+' from '+(p.rate??'—')+' to '+h.from+' ('+deltaInfo(p.rate,h.from)[1]+')? Saved orders stay unchanged.')){
+ logRate(p,h.from,'Restored');changed()
+ }
 }
 function applyRates(index){
  const changes=proposals().filter(x=>index==null||index===x.i)
  if(!changes.length)return
- modal.innerHTML=`<h2>Review rate changes</h2><p>Current → proposed · ${changes.length} products</p><small>Full precision will be used. Current recommendations will recalculate. Saved orders stay unchanged.</small>`+changes.map(({p,r})=>`<div class="entry"><b>${esc(p.name)}</b><div>${fixed(p.rate)} → ${fixed(r)}</div>${fixed(p.rate)===fixed(r)?`<small>${p.rate} → ${r}</small>`:''}</div>`).join('')+`<div class=line><button onclick="modal.close()">Cancel</button><button class=red id=approve>Confirm changes</button></div>`
- find('approve').onclick=()=>{for(const {p,r} of changes)p.rate=String(r);save();modal.close();render()}
- modal.showModal()
+ const bulk=index==null
+ modal.innerHTML=`<h2>Review rate changes</h2>${periodField()}<small>Current → proposed · Amber ≥20% · Red ≥40% or no baseline. Uncheck a product to skip it.</small>`+changes.map(({p,r},i)=>{
+ const flagged=deltaInfo(p.rate,r)[0]
+ return `<div class=entry><label class=check><input type=checkbox class=include checked> <strong>${esc(p.name)}</strong> ${deltaTag(p.rate,r)}</label><div>${validRate(p.rate)?fixed(p.rate):'—'} → ${fixed(r)}</div><small>${esc(p.rate??'—')} → ${r}</small>${bulk&&flagged?`<label class="check ${flagged}"><input type=checkbox class=approveOne>Approve ${esc(p.name)} individually</label>`:''}</div>`
+ }).join('')+'<div class=confirmBar><small id=summary></small><div class=line><button onclick="modal.close()">Cancel</button><button class=red id=approve>Confirm changes</button></div></div>'
+ const entries=[...modal.querySelectorAll('.entry')]
+ function selected(){
+ const chosen=[];let pending=0
+ entries.forEach((el,i)=>{
+ const include=el.querySelector('.include').checked,check=el.querySelector('.approveOne')
+ if(check){check.disabled=!include;if(!include)check.checked=false}
+ if(include){chosen.push(changes[i]);if(check&&!check.checked)pending++}
+ })
+ find('summary').textContent=chosen.length+' selected · '+pending+' awaiting approval'
+ find('approve').disabled=!!pending||!chosen.length
+ return pending?[]:chosen
+ }
+ for(const box of modal.querySelectorAll('input[type=checkbox]'))box.onchange=selected
+ find('approve').onclick=()=>{const rows=selected();if(!rows.length)return
+ for(const {p,r} of rows)logRate(p,r,bulk?'Bulk update':'Applied')
+ changed()}
+ selected();modal.showModal();modal.scrollTop=0
+}
+let sorting=false
+function sortMode(){sorting=!sorting;render()}
+function sortedProducts(){
+ if(!state.arrangement)return state.products
+ const rank=new Map(state.arrangement.map((id,i)=>[id,i]))
+ return [...state.products].sort((a,b)=>(rank.get(a.id)??Infinity)-(rank.get(b.id)??Infinity))
+}
+function saveArrangement(){
+ state.arrangement=[...document.querySelectorAll('#rows [data-sort]')].map(el=>el.dataset.sort)
+ if(state.reminders)state.remind=true
+ save()
+}
+function resetSort(){
+ if(confirm('Restore original product order in each category? Counts and rates stay unchanged.')){
+ delete state.arrangement;changed()
+ }
+}
+function reorderPanel(list){
+ find('rows').innerHTML='<p>Drag the grip or use the arrows. Changes save automatically.</p><button onclick="resetSort()">Restore default order</button>'+cats.map(c=>`<div class=category>${c}</div><div>${list.filter(p=>p.cat===c).map(p=>`<div class="sortrow line" data-sort="${p.id}"><button type=button class=grip aria-label="Drag ${esc(p.name)}">⠿</button><b>${esc(p.name)}</b><button aria-label="Move ${esc(p.name)} up" onclick="moveBy(this,-1)">↑</button><button aria-label="Move ${esc(p.name)} down" onclick="moveBy(this,1)">↓</button></div>`).join('')}</div>`).join('')
+ find('rows').querySelectorAll('.grip').forEach(g=>g.onpointerdown=dragStart)
+}
+function moveBy(btn,d){
+ const row=btn.parentElement,other=d<0?row.previousElementSibling:row.nextElementSibling
+ if(!other)return
+ if(d<0)other.before(row);else other.after(row)
+ saveArrangement();btn.focus({preventScroll:true});row.scrollIntoView({block:'nearest'})
+}
+function dragStart(e){
+ if(!e.isPrimary||e.button!==0)return
+ e.preventDefault()
+ const grip=e.currentTarget,row=grip.parentElement,parent=row.parentElement
+ const original=row.nextSibling,dy=e.clientY-row.getBoundingClientRect().top
+ let y=e.clientY,frame,done=false
+ grip.setPointerCapture(e.pointerId);row.classList.add('dragging')
+ function tick(){
+ if(done)return
+ const edge=innerHeight-135
+ if(y>edge||y<72)scrollBy(0,y<72?-Math.min(14,(72-y)/3):Math.min(14,(y-edge)/3))
+ const center=y-dy+row.offsetHeight/2
+ 
+ // Move siblings so the handle keeps pointer capture on touch screens.
+ while(row.previousElementSibling&&center<row.previousElementSibling.getBoundingClientRect().top+row.previousElementSibling.offsetHeight/2)row.after(row.previousElementSibling)
+ while(row.nextElementSibling&&center>row.nextElementSibling.getBoundingClientRect().top+row.nextElementSibling.offsetHeight/2)row.before(row.nextElementSibling)
+ row.style.transform=''
+ const rect=row.getBoundingClientRect(),bounds=parent.getBoundingClientRect()
+ row.style.transform='translateY('+(Math.max(bounds.top,Math.min(bounds.bottom-rect.height,y-dy))-rect.top)+'px)'
+ frame=requestAnimationFrame(tick)
+ }
+ grip.onpointermove=ev=>{y=ev.clientY}
+ function end(ev){
+ if(done)return
+ if(ev.type==='pointerup'){cancelAnimationFrame(frame);y=ev.clientY;tick()}
+ done=true;cancelAnimationFrame(frame);row.classList.remove('dragging');row.style.transform=''
+ grip.onpointermove=grip.onpointerup=grip.onpointercancel=grip.onlostpointercapture=null
+ if(ev.type!=='pointerup')parent.insertBefore(row,original)
+ else if(original!==row.nextSibling)saveArrangement()
+ }
+ grip.onpointerup=grip.onpointercancel=grip.onlostpointercapture=end;tick()
 }
 function usageEdit(i,productIndex){
  const [name,d,w,r,s]=state.usage[i]||[state.products[productIndex].name,null,null,null,state.period??(state.usage.every(a=>a[4]===state.usage[0]?.[4])?state.usage[0]?.[4]:null)]
  modal.innerHTML=`<form><h2>${esc(name)}</h2>${[d,w,s].map((v,j)=>`<label>${['Theoretical depletion','Weight per case','Net sales'][j]}<input name="n" type=number required min="${j?1e-99:0}" step=any inputmode=decimal value="${v??''}"></label>`).join('')}<p id=answer></p><div class=line><button type=button onclick="modal.close()">Cancel</button><button class=red>Save calculation</button></div></form>`
  const form=modal.querySelector('form')
  function recalc(){const [a,b,c]=new FormData(form).getAll('n').map(Number),rate=usageRate(a,b,c)
- const ok=form.checkValidity()&&Number.isFinite(rate)
- form.querySelector('p').textContent=ok?fixed(rate)+' cases / $1K · '+fixed(rate*(c/4)/1000,2)+' cases / week':'Enter all values to calculate a rate.'
+ const errors=invalidUsage([name,form.elements.n[0].value===''?null:a,b,rate,c])
+ const ok=form.checkValidity()&&Number.isFinite(rate)&&!errors.length
+ form.querySelector('p').textContent=ok?fixed(rate)+' cases / $1K · '+fixed(rate*(c/4)/1000,2)+' cases / week':'Check '+(errors.join(', ')||'input values')+'.'
  return ok?[name,a,b,rate,c,rate*(c/4)/1000]:null}
  form.oninput=recalc;recalc()
- form.onsubmit=e=>{e.preventDefault();let row=recalc();if(row){if(i<0)state.usage.push(row);else state.usage[i]=row;save();modal.close();render()}};modal.showModal()
+ form.onsubmit=e=>{e.preventDefault();let row=recalc();if(row){recordCalculation(i<0?state.usage.length:i,row,'Edited');if(i<0)state.usage.push(row);else state.usage[i]=row;changed()}};modal.showModal()
 }
 const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
 let persisted=localStorage.getItem(key)
@@ -154,7 +325,44 @@ function save(){
  localStorage.setItem(key,next);persisted=next
  }catch(e){state=migrate(JSON.parse(persisted||'null'))||{products:[],draft:blank(),history:[],usage:[]};modal.close();go(0);alert('Changes could not be saved. '+e.message);throw e}
 }
-function results(){let d=state.draft;return state.products.map(p=>{let count=d.counts[p.id]??'';return {...p,count,...calculate(p,d.fields,count===''?null:Number(count)),...(count===''?{order:null,excess:null}:{})}})}
+function results(){
+ const d=state.draft
+ return sortedProducts().map(p=>{
+ const count=d.counts[p.id]??'',q=d.overrides?.[p.id]
+ const base=validRate(p.rate)?calculate(p,d.fields,count===''?null:Number(count)):{}
+ const item={...p,count,...base,...(count===''?{order:null,excess:null}:{})}
+ if(Number.isSafeInteger(q)&&q>=0&&item.order!=null){
+ item.recommended=item.order;item.order=q;item.manual=true
+ }
+ return item
+ })
+}
+function quantityDialog(id){
+ const p=results().find(p=>p.id===id)
+ if(!p||p.order==null)return
+ modal.innerHTML=`<form><h2>${esc(p.name)}</h2><p>Recommended · ${p.recommended??p.order} cases</p>
+ <label>Order quantity<input id=qty type=number inputmode=numeric min=0 max=9007199254740991 required step=1 value="${p.order}"></label>
+ <p>Manual quantities stay fixed when inventory or projections change.</p>
+ <div class=line><button type=button onclick="modal.close()">Cancel</button><button class=red>Set override</button></div>
+ ${p.manual?'<button type=button style="margin-top:12px" id=resetQty>Use recommendation</button>':''}</form>`
+ function finish(){
+ save();modal.close()
+ if(page===4)review();else rows()
+ }
+ modal.querySelector('form').onsubmit=e=>{e.preventDefault();(state.draft.overrides??={})[id]=Number(find('qty').value);finish()}
+ if(find('resetQty'))find('resetQty').onclick=()=>{delete state.draft.overrides[id];finish()}
+ modal.showModal();find('qty').select()
+}
+function setOutput(el,p){
+ el.className='quantity '+tone(p)+(p.manual?' manual':'')
+ el.innerHTML=p.manual?p.order+'<small>Manual</small>':badge(p)
+ el.disabled=p.order==null
+ el.setAttribute('aria-label',p.name+' · '+(p.manual?'manual '+p.order+' recommended '+p.recommended:'order '+(p.order??'pending'))+' · change quantity')
+}
+function manualSummary(items,editable){
+ const manual=items.filter(p=>p.manual)
+ return manual.length?`<section><h2>Manual quantities</h2>${manual.map(p=>`<div class="line entry"><strong>${esc(p.name)}<small>Recommended ${p.recommended} · Manual ${p.order}</small></strong>${editable?`<button onclick="quantityDialog('${p.id}')">Adjust</button>`:''}</div>`).join('')}</section>`:''
+}
 function transfer(paste){
  modal.innerHTML='<h2>'+(paste?'Paste backup':'Copy backup')+'</h2><p>This includes private store data. Only use it in your own calculator.</p><textarea aria-label="Backup data" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea><div class=line><button onclick="modal.close()">Close</button><button class=red id=transferAction></button></div>'
  let area=modal.querySelector('textarea'),button=modal.querySelector('#transferAction')
@@ -182,8 +390,14 @@ async function restore(file){
  const count=v=>v===''||decimal(v)
  const details=a=>Array.isArray(a)&&a.length===7&&a.every((v,i)=>typeof v==='string'&&(!i||(i<4?/^(\d{4,}-\d\d-\d\d)?$/.test(v):count(v))))
  const product=p=>typeof p.name==='string'&&typeof p.id==='string'&&/^(p|new)\d+$/.test(p.id)&&cats.includes(p.cat)&&decimal(p.rate)
- if((data.period!=null&&!num(data.period))||!data.products.every(product)||!details(data.draft.fields)||!Object.values(data.draft.counts).every(count)||
- !data.history.every(o=>details(o.fields)&&o.items.every(p=>product(p)&&decimal(p.count)&&[p.order,p.needed,p.excess].every(num)))||
+ const usageRow=r=>Array.isArray(r)&&r.length===6&&typeof r[0]==='string'&&r.slice(1).every(v=>v===null||num(v))
+ if((data.calculationLog!=null&&(!Array.isArray(data.calculationLog)||!data.calculationLog.every(h=>Number.isInteger(h.index)&&data.usage[h.index]&&usageRow(h.to)&&(!h.from||usageRow(h.from)))))||
+ (data.ratePeriod!=null&&typeof data.ratePeriod!=='string')||
+ (data.arrangement!=null&&(!Array.isArray(data.arrangement)||!data.arrangement.every(id=>typeof id==='string')))||
+ (data.rateLog!=null&&(!Array.isArray(data.rateLog)||!data.rateLog.every(x=>typeof x.id==='string'&&decimal(x.to)&&(x.from==null||decimal(x.from))&&Number.isFinite(Date.parse(x.when)))))||
+ (data.draft.overrides!=null&&(!Object.values(data.draft.overrides).every(x=>Number.isSafeInteger(x)&&x>=0)||Array.isArray(data.draft.overrides)||typeof data.draft.overrides!=='object'))||
+ (data.period!=null&&!num(data.period))||!data.products.every(p=>product(p)||((p.rate==null||p.rate==='')&&product({...p,rate:'0'})))||!details(data.draft.fields)||!Object.values(data.draft.counts).every(count)||
+ !data.history.every(o=>details(o.fields)&&o.items.every(p=>product(p)&&(!p.manual||Number.isSafeInteger(p.recommended))&&decimal(p.count)&&[p.order,p.needed,p.excess].every(num)))||
  !data.usage.every(r=>Array.isArray(r)&&r.length===6&&typeof r[0]==='string'&&r.slice(1).every(v=>v===null||num(v))))throw Error()
  if(!confirm('Replace products, usage settings, draft and history on this device with this backup?'))return
  localStorage.setItem(key,JSON.stringify(data));persisted=localStorage.getItem(key);state=data;page=0;filter=false;render()
@@ -192,12 +406,14 @@ async function restore(file){
 function render(){
 document.querySelector('nav').innerHTML=tabs.map((t,i)=>`<button class="${page===i?'active':''}" onclick="go(${i})"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="${icons[i]}"/></svg>${t}</button>`).join('')
 main.innerHTML=`<div class=line><h1>${tabs[page]}</h1><small id=status>Saved on this device</small></div>`
+main.innerHTML+=reminder()
+if(!page&&state.products.some(p=>!validRate(p.rate)))main.innerHTML+='<aside class=warning>Missing ordering rate. Set a rate in Products or apply one in Usage before saving.</aside>'
 if(!page&&!state.products.length)main.innerHTML+='<section><h2>Set up this device</h2><p>Paste a backup from your other calculator or choose a backup file.</p><button class=red onclick="transfer(true)">Paste backup</button><input aria-label="Restore backup" type=file accept=".json" onchange="restore(this.files[0])"></section>'
 if(page===2)return usagePage()
-if(page===3){main.innerHTML+='<section><h2>Device backups</h2><p>Products, usage settings, drafts and history are saved in this browser. Download a backup before clearing site data or switching devices.</p><div class=line><button onclick="transfer(false)">Copy backup</button><button onclick="transfer(true)">Paste backup</button><button onclick="backup()">Download backup</button><button onclick="document.getElementById(&quot;restore&quot;).click()">Restore backup</button><input id=restore type=file accept=".json" hidden onchange="restore(this.files[0]);this.value=&quot;&quot;"></div></section>';main.innerHTML+=state.history.map((o,i)=>`<section class=line><b>Store ${esc(o.fields[0])} · ${o.completedAt?"Completed "+esc(new Date(o.completedAt).toLocaleString()):esc(o.fields[1])}</b><button onclick="showOrder(${i})">View order</button><button onclick="duplicate(${i})">Duplicate</button></section>`).join('')||'<section class=empty>No completed orders yet</section>';return}
+if(page===3){main.innerHTML+=`<section><label class=check><input type=checkbox ${state.reminders?'checked':''} onchange="state.reminders=this.checked;state.remind=false;save();render()">Remind me to back up after product or usage changes</label><button onclick="rateHistory()">Rate history</button></section>`;main.innerHTML+='<section><h2>Device backups</h2><p>Products, usage settings, drafts and history are saved in this browser. Download a backup before clearing site data or switching devices.</p><div class=line><button onclick="transfer(false)">Copy backup</button><button onclick="transfer(true)">Paste backup</button><button onclick="backup()">Download backup</button><button onclick="document.getElementById(&quot;restore&quot;).click()">Restore backup</button><input id=restore type=file accept=".json" hidden onchange="restore(this.files[0]);this.value=&quot;&quot;"></div></section>';main.innerHTML+=state.history.map((o,i)=>`<section class=line><b>Store ${esc(o.fields[0])} · ${o.completedAt?"Completed "+esc(new Date(o.completedAt).toLocaleString()):esc(o.fields[1])}</b><button onclick="showOrder(${i})">View order</button><button onclick="duplicate(${i})">Duplicate</button></section>`).join('')||'<section class=empty>No completed orders yet</section>';return}
 if(!page)main.innerHTML+='<section><h2>Order details</h2><div class=grid>'+fields.map((f,i)=>i===1||f===null?'':(i===4?'</div><div class=line style="margin-top:14px"><h2>Projected sales</h2></div><div class="grid sales">':'')+`<label>${f}<input required ${i===0?'inputmode=numeric':i<4?'type=date':'type=number step=any min=0 inputmode=decimal'} value="${esc(state.draft.fields[i])}" oninput="state.draft.fields[${i}]=this.validity.valid?this.value:'';save();rows()"></label>`).join('')+'</div></section>'
-main.innerHTML+=page?`<section><div class=line><h2>Product catalog</h2><button class=red onclick="edit()">＋ Add product</button></div><div id=rows></div></section>`:
- `<section><div class=line><b id=progress></b><button id=remaining onclick="toggleFilter()"></button></div><div class=track><div id=fill></div></div><small>Blank = uncounted · 0 = none · Partial cases accepted</small></section><div id=rows></div>
+main.innerHTML+=page?`<section><div class=line><button onclick="sortMode()">${sorting?"Done":"Reorder Products"}</button><button class=red onclick="edit()">＋ Add product</button></div><div id=rows></div></section>`:
+ `<section><div class=line><b id=progress></b><button id=remaining onclick="toggleFilter()"></button></div><div class=track><div id=fill></div></div><small>Blank = uncounted · 0 = none · Tap an order quantity to override</small></section><div id=rows></div>
  <div class="dock line"><div><b id=total></b><small id=mini></small></div><button id=nextCount onmousedown="event.preventDefault()" ontouchstart="event.preventDefault();nextCountInput()" onclick="nextCountInput()">Next ↓</button><button class=red onclick="review()">Review order</button></div>`
 rows()}
 let lastInput
@@ -207,11 +423,11 @@ function nextCountInput(){
  const input=document.querySelector('#rows details[open] .missing')||document.querySelector('#rows details[open] input')
  input?.focus()
 }
-const fixed=(v,n=4)=>v==null?'—':Number(v).toFixed(n)
+const fixed=(v,n=4)=>v==null||v===''?'—':Number(v).toFixed(n)
 const find=id=>document.getElementById(id)
 const collapsed=new Set()
 const icons=['M6 4H4v17h16V4h-3M9 3h6v4H9zM8 14l3 3 5-6','M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7 5l9 5','M4 3v17h17M9 15v-4m5 4V6m5 9V9','M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v6l4 2']
-function go(i){page=i;filter=false;render();window.scrollTo(0,0)}
+function go(i){sorting=false;page=i;filter=false;render();window.scrollTo(0,0)}
 function badge(p){
  if(p.order==null)return '—'
  if(p.order>0)return p.order
@@ -230,6 +446,7 @@ function updateProgress(list){
 function rows(){
  const list=results()
  if(page===1){
+ if(sorting)return reorderPanel(list)
  find('rows').innerHTML=cats.map(c=>'<div class=category>'+c+'</div>'+list.filter(p=>p.cat===c).map(p=>`<div class="line entry"><strong>${esc(p.name)}</strong><small>${fixed(p.rate)} / $1K</small><button onclick="edit('${p.id}')">Edit</button></div>`).join('')).join('')
  return
  }
@@ -237,8 +454,9 @@ function rows(){
  let group=list.filter(p=>p.cat===c&&(!filter||p.count===''))
  if(!group.length)return ''
  return `<details ${collapsed.has(k)?'':'open'} ontoggle="this.open?collapsed.delete(${k}):collapsed.add(${k})"><summary>${c}<small id="group${k}"></small></summary>
- <div class="item cols"><span>Product</span><span>Needed</span><span>On hand</span><span>Order</span></div>`+group.map(p=>`<div class=item><div><b>${esc(p.name)}</b><small>${fixed(p.rate)} / $1K</small></div><span title="${p.needed??''}">${fixed(p.needed,2)}</span><input data-id="${p.id}" aria-label="${esc(p.name)} on hand" type=text inputmode=decimal enterkeyhint=next autocomplete=off placeholder="—" class="${p.count===''?'missing':''}" value="${esc(p.count)}" onfocus="this.select()" oninput="counted(this)" onkeydown="if(event.key==='Enter'){event.preventDefault();advance(this)}"><output class="${tone(p)}">${badge(p)}</output></div>`).join('')+'</details>'
- }).join('')||'<section class=empty>'+(filter?'All products counted':'Add products to start counting.')+'</section>'
+ <div class="item cols"><span>Product</span><span>Needed</span><span>On hand</span><span>Order</span></div>`+group.map(p=>`<div class=item><div><b>${esc(p.name)}</b><small>${fixed(p.rate)} / $1K</small></div><span title="${p.needed??''}">${fixed(p.needed,2)}</span><input data-id="${p.id}" aria-label="${esc(p.name)} on hand" type=text inputmode=decimal enterkeyhint=next autocomplete=off placeholder="—" class="${p.count===''?'missing':''}" value="${esc(p.count)}" onfocus="this.select()" oninput="counted(this)" onkeydown="if(event.key==='Enter'){event.preventDefault();advance(this)}"><button class=quantity onclick="quantityDialog('${p.id}')"></button></div>`).join('')+'</details>'
+ }).join('')||'<section class=empty>'+(filter?'All products counted':'Add products to start counting.')+'</section>' 
+ for(const input of document.querySelectorAll('#rows input'))setOutput(input.nextElementSibling,list.find(p=>p.id===input.dataset.id))
  updateProgress(list)
 }
 function counted(input){
@@ -249,7 +467,7 @@ function counted(input){
  state.draft.counts[id]=value;save()
  input.classList.toggle('missing',value==='')
  const list=results(),p=list.find(x=>x.id===id),out=input.nextElementSibling
- out.innerHTML=badge(p);out.className=tone(p);updateProgress(list)
+ setOutput(out,p);updateProgress(list)
 }
 function advance(input){
  if(!input.reportValidity())return
@@ -297,7 +515,7 @@ async function sendList(o,share,button){
 function issues(){
  const list=results(),n=list.filter(p=>p.count==='').length
  const missing=fields.filter((f,i)=>f&&i!==1&&!state.draft.fields[i].trim())
- return [!list.length?'Add a product.':'',n?n+' inventory counts missing.':'',missing.length?'Complete '+missing.join(', ')+'.':'',list.some(p=>p.count!==''&&p.needed!=null&&!Number.isSafeInteger(p.order))?'Check quantities.':''].filter(Boolean)
+ return [list.some(p=>!validRate(p.rate))?'Missing ordering rates. Edit products.':'',!list.length?'Add a product.':'',n?n+' inventory counts missing.':'',missing.length?'Complete '+missing.join(', ')+'.':'',list.some(p=>p.count!==''&&p.needed!=null&&!Number.isSafeInteger(p.order))?'Check quantities.':''].filter(Boolean)
 }
 function review(){
 
@@ -306,23 +524,30 @@ function review(){
  main.innerHTML='<div class=line><h1>Review order</h1><button onclick="go(0)">Edit order</button></div>'+
  `<section><div class=line><b>Store ${esc(o.fields[0]||'—')}</b><small>Delivery ${esc(o.fields[2]||'—')}</small></div><h2 style="margin-top:12px">${groups.flatMap(x=>x[1]).reduce((a,p)=>a+p.order,0)} cases ${problems.length?'so far':''}</h2></section>`+
  (problems.length?`<aside class=warning>${esc(problems.join(' '))}<p><button onclick="go(0);if(results().some(p=>p.count==='')){toggleFilter();document.querySelector('#rows input')?.focus()}">Finish counting</button></p></aside>`:'')+
- groups.map(([c,g])=>`<section><h2>${c}</h2>${g.map(p=>`<div class="entry line"><strong>${esc(p.name)}</strong><b>${p.order}</b></div>`).join('')}</section>`).join('')+
+ manualSummary(o.items,true)+groups.map(([c,g])=>`<section><h2>${c}</h2>${g.map(p=>`<div class="entry line"><strong>${esc(p.name)}</strong><button onclick="quantityDialog('${p.id}')">${p.manual?'Manual · ':''}${p.order}</button></div>`).join('')}</section>`).join('')+
  (!groups.length&&!problems.length?'<section>No cases to order.</section>':'')+
  (!problems.length?`<div class="dock line"><button id=copy>Copy list</button>${navigator.share?'<button id=share>Share</button>':''}<button class=red id=finish onclick="finishOrder()">Save to history</button></div>`:'')
  if(find('copy'))find('copy').onclick=e=>sendList(o,false,e.currentTarget)
  if(find('share'))find('share').onclick=e=>sendList(o,true,e.currentTarget)
 }
 function edit(id){let p=state.products.find(x=>x.id===id)||{name:'',rate:'',cat:cats[0]}
-modal.innerHTML=`<form><h2>${id?'Edit':'Add'} product</h2><label>Product name<input required name=product value="${esc(p.name)}"></label><label>Cases per $1,000<input required name=rate type=number min=0 step=any inputmode=decimal value="${p.rate}"></label><label>Category<select name=cat>${cats.map(c=>`<option ${p.cat===c?'selected':''}>${c}</option>`).join('')}</select></label><div class=line>${id?'<button type=button id=del>Delete</button>':''}<button type=button onclick="modal.close()">Cancel</button><button class=red>Save product</button></div></form>`
-if(id)modal.querySelector('#del').onclick=()=>{if(confirm('Delete this product and its current count?')){state.products=state.products.filter(x=>x.id!==id);delete state.draft.counts[id];save();modal.close();render()}}
+modal.innerHTML=`<form><h2>${id?'Edit':'Add'} product</h2><label>Product name<input required name=product value="${esc(p.name)}"></label><label>Cases per $1,000<input required name=rate type=number min=0 step=any inputmode=decimal value="${p.rate??''}"></label><div id=manualRate></div><label>Category<select name=cat>${cats.map(c=>`<option ${p.cat===c?'selected':''}>${c}</option>`).join('')}</select></label><div class=line>${id?'<button type=button id=del>Delete</button>':''}<button type=button onclick="modal.close()">Cancel</button><button class=red>Save product</button></div></form>`
+if(id){
+ const rate=modal.querySelector('[name=rate]')
+ rate.oninput=()=>{find('manualRate').innerHTML='<small>Current '+(validRate(p.rate)?fixed(p.rate):'—')+' → proposed '+(validRate(rate.value)?fixed(rate.value):'—')+'</small>'+deltaTag(p.rate,rate.value)}
+ rate.oninput()
+}
+if(id)modal.querySelector('#del').onclick=()=>{if(confirm('Delete this product and its current count?')){state.products=state.products.filter(x=>x.id!==id);delete state.draft.counts[id];if(state.draft.overrides)delete state.draft.overrides[id];changed()}}
 modal.querySelector('form').onsubmit=e=>{e.preventDefault();let f=Object.fromEntries(new FormData(e.target));if(!f.product.trim())return
 if(state.products.some(q=>q!==p&&norm(q.name)===norm(f.product)))return alert('Use a unique product name.')
-if(id&&+p.rate!==+f.rate&&!confirm('Change '+p.name+' ordering rate from '+p.rate+' to '+f.rate+'? This recalculates the current order.'))return
+if(id&&(!validRate(p.rate)||+p.rate!==+f.rate)&&!confirm('Change '+p.name+' ordering rate from '+p.rate+' to '+f.rate+' ('+deltaInfo(p.rate,f.rate)[1]+')? This recalculates the current order.'))return
 if(id&&p.name!==f.product.trim()&&match(p.name)===p){
  if(state.usage.some(r=>norm(r[0])===norm(f.product)&&norm(r[0])!==norm(p.name)))return alert('A usage calculation already has that name.')
  state.usage.find(r=>norm(r[0])===norm(p.name))[0]=f.product.trim()
 }
-Object.assign(p,{name:f.product.trim(),rate:f.rate,cat:f.cat});if(!id){p.id='new'+Date.now();state.products.push(p)}save();modal.close();render()};modal.showModal()}
+if(!id){p.id='new'+Date.now();p.rate=null;p.name=f.product.trim();state.products.push(p)}
+logRate(p,f.rate,id?'Edited':'Created')
+Object.assign(p,{name:f.product.trim(),cat:f.cat});changed()};modal.showModal()}
 function finishOrder(){if(page!==4||issues().length||!confirm('Save this order to history and start a blank draft?'))return
 const now=new Date()
 const localDate=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-')
@@ -331,10 +556,11 @@ state.draft.fields[1]=localDate
 state.history.unshift({completedAt:now.toISOString(),fields:state.draft.fields,items:results()});state.draft=blank(state.draft.fields[0]);save();filter=false;page=3;window.scrollTo(0,0);render();showOrder(0)}
 function duplicate(i){if(!confirm('Replace the draft using these order details and the current catalog? All counts will be cleared.'))return;state.draft={fields:[...(state.history[i]).fields],counts:{}};state.draft.fields[1]=state.draft.fields[3]="";save();go(0)}
 function showOrder(i){let o=state.history[i];modal.innerHTML='<h2>Final order</h2><textarea readonly></textarea><div class=line><button id=copy>Copy list</button><button id=excel>Excel</button><button onclick="modal.close()">Close</button></div>'
+modal.insertAdjacentHTML('beforeend',manualSummary(o.items,false))
 modal.querySelector('textarea').value=orderText(o)
 find('copy').onclick=e=>sendList(o,false,e.currentTarget)
 if(navigator.share){const btn=document.createElement('button');btn.textContent='Share';btn.onclick=()=>sendList(o,true,btn);find('copy').after(btn)}
-modal.querySelector('#excel').onclick=()=>{let book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([...fields.map((f,i)=>i===1&&o.completedAt?['Completed',new Date(o.completedAt).toLocaleString()]:[f,i>=4?Number(o.fields[i]):o.fields[i]]).filter(row=>row[0]!==null),[],['Product','Category','Cases / $1K','Needed','On hand','Order','Excess'],...o.items.map(p=>[p.name,p.cat,+p.rate,p.needed,+p.count,p.order,p.excess])]),'Order');const sheet=book.Sheets.Order;sheet['!cols']=[26,22,23,22,12,12,22].map(wch=>({wch}))
+modal.querySelector('#excel').onclick=()=>{let book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([...fields.map((f,i)=>i===1&&o.completedAt?['Completed',new Date(o.completedAt).toLocaleString()]:[f,i>=4?Number(o.fields[i]):o.fields[i]]).filter(row=>row[0]!==null),[],['Product','Category','Cases / $1K','Needed','On hand','Order','Excess','Recommended','Manual override'],...o.items.map(p=>[p.name,p.cat,+p.rate,p.needed,+p.count,p.order,p.excess,p.recommended??p.order,p.manual?"Yes":""])]),'Order');const sheet=book.Sheets.Order;sheet['!cols']=[26,22,23,22,12,12,22,18,18].map(wch=>({wch}))
 XLSX.writeFile(book,'Order-'+o.fields[1]+'.xlsx')};modal.showModal()}
 render()
 </script></html>
