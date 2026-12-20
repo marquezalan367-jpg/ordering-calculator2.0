@@ -654,10 +654,53 @@ function packDialog(id,inReview=false){
  }
  modal.showModal()
 }
+function pasteMappings(){
+ modal.innerHTML='<h2>Paste mappings</h2><p>Paste your setup list. Review the item numbers and case sizes before saving.</p><textarea aria-label="Mapping list" autocapitalize="off" spellcheck="false"></textarea><div class=line><button onclick="modal.close()">Cancel</button><button class=red id=mapReview>Review mappings</button></div>'
+ find('mapReview').onclick=()=>reviewMappings(modal.querySelector('textarea').value)
+ modal.showModal()
+}
+function reviewMappings(text){
+ const rows=[],codes=new Set(),ids=new Set()
+ try{
+ const list=JSON.parse(text)
+ if(!Array.isArray(list)||!list.length||list.length>500)throw Error()
+ for(const [product,code,name,unit,size] of list){
+ if(![product,code,name].every(v=>typeof v==='string'&&v.trim())||!Object.hasOwn(factors,unit)||!Number.isFinite(size)||size<=0||codes.has(itemKey(code)))throw Error()
+ codes.add(itemKey(code))
+ const matches=state.products.filter(p=>itemKey(p.name)===itemKey(product))
+ const p=matches.length===1?matches[0]:null
+ if(p&&ids.has(p.id))throw Error()
+ if(p)ids.add(p.id)
+ const m=state.inventoryMaps?.find(x=>itemKey(x.code)===itemKey(code))
+ const prev=p&&state.casePacks?.[p.id]?.[unit]
+ const conflict=m&&m.id!==p?.id
+ const warning=!p?'No unique catalog match':conflict?'Already mapped. Edit separately.':prev&&prev!==size?'Replaces '+prev+' '+unit+'/case':''
+ rows.push({product,code,name,unit,size,p,warning,blocked:!p||conflict})
+ }
+ }catch{return alert('Invalid list. Copy the full mapping list and try again.')}
+ modal.innerHTML='<h2>Review mappings</h2><p>Checked rows update inventory conversions only. Counts, usage rates and history stay unchanged.</p>'+rows.map(r=>`<label class="entry check"><input type=checkbox ${r.blocked?'disabled':r.warning?'':'checked'}><strong>${esc(r.product)} · ${r.size} ${r.unit}/case<small>${esc(r.code)} · ${esc(r.name)}</small><small class=warning>${esc(r.warning)}</small></strong></label>`).join('')+'<div class="line confirmBar"><button onclick="modal.close()">Cancel</button><button class=red id=mapSave>Save mappings</button></div>'
+ const boxes=[...modal.querySelectorAll('input')]
+ const selected=()=>rows.filter((r,i)=>!r.blocked&&boxes[i].checked)
+ function update(){find('mapSave').textContent='Save '+selected().length+' mappings';find('mapSave').disabled=!selected().length}
+ boxes.forEach(el=>el.onchange=update);update()
+ find('mapSave').onclick=()=>{
+ const choices=selected()
+ if(!choices.length||!confirm('Save '+choices.length+' mappings and case sizes on this device?'))return
+ for(const r of choices){
+ rememberItem(state.inventoryMaps??=[],{code:r.code,name:r.name,id:r.p.id})
+ const packs=state.casePacks??={}
+ ;(packs[r.p.id]??={})[r.unit]=r.size
+ }
+ if(state.reminders)state.remind=true
+ save();modal.close();manageMaps();window.scrollTo(0,0)
+ }
+ modal.scrollTop=0
+}
+
 function manageMaps(){
  page=5
  main.innerHTML=`<div class=line><h1>Inventory mappings</h1><button onclick="go(1)">Products</button></div>
- <section><div class=line><h2>Report items</h2><button class=red onclick="editMap()">Add mapping</button></div><p><small>Item numbers take priority. Add one alias per line. Conflicting matches require review.</small></p>`+
+ <section><div class=line><h2>Report items</h2><button onclick="pasteMappings()">Paste mappings</button><button class=red onclick="editMap()">Add mapping</button></div><p><small>Item numbers take priority. Add one alias per line. Conflicting matches require review.</small></p>`+
  ((state.inventoryMaps||[]).map((m,i)=>`<div class="line entry"><strong>${esc(m.id==='ignore'?'Ignored':byID(m.id)?.name||'Product removed')}<small>${esc([m.code,...m.names].filter(Boolean).join(' · '))}</small></strong><button onclick="editMap(${i})">Edit</button></div>`).join('')||'<p>No saved mappings yet.</p>')+'</section><section><h2>Case conversions</h2>'+
  sortedProducts().map(p=>`<div class="line entry"><strong>${esc(p.name)}<small>${Object.entries(state.casePacks?.[p.id]||{}).map(([k,x])=>x+' '+k+'/case').join(' · ')||'Cases only'}</small></strong><button onclick="packDialog('${p.id}')">Set factors</button></div>`).join('')+'</section>'
 }
