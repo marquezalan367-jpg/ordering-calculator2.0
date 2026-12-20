@@ -941,7 +941,7 @@ if(page===2)return usagePage()
 if(page===3){main.innerHTML+=`<section><label class=check><input type=checkbox ${state.reminders?'checked':''} onchange="state.reminders=this.checked;state.remind=false;save();render()">Remind me to back up after product or usage changes</label><button onclick="rateHistory()">Rate history</button></section>`;main.innerHTML+='<section><h2>Device backups</h2><p>Products, usage settings, drafts and history are saved in this browser. Download a backup before clearing site data or switching devices.</p><div class=line><button onclick="transfer(false)">Copy backup</button><button onclick="transfer(true)">Paste backup</button><button onclick="backup()">Download backup</button><button onclick="document.getElementById(&quot;restore&quot;).click()">Restore backup</button><input id=restore type=file accept=".json" hidden onchange="restore(this.files[0]);this.value=&quot;&quot;"></div></section>';main.innerHTML+=state.history.map((o,i)=>`<section class=line><b>Store ${esc(o.fields[0])} · ${o.completedAt?"Completed "+esc(new Date(o.completedAt).toLocaleString()):esc(o.fields[1])}</b><button onclick="showOrder(${i})">View order</button><button onclick="duplicate(${i})">Duplicate</button></section>`).join('')||'<section class=empty>No completed orders yet</section>';return}
 if(!page)main.innerHTML+='<section><div class=line><h2>Order details</h2><button class=red onclick="find(&quot;inventoryPicker&quot;).click()">Import Inventory</button><input id=inventoryPicker hidden type=file accept=".pdf,.xlsx,.xls,.xlsm,.csv,.ods,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.oasis.opendocument.spreadsheet" onchange="inventoryFile(this.files[0]);this.value=&quot;&quot;"></div><div class=grid>'+fields.map((f,i)=>i===1||f===null?'':(i===4?'</div><div class=line style="margin-top:14px"><h2>Projected sales</h2></div><div class="grid sales">':'')+`<label>${f}<input required ${i===0?'inputmode=numeric':i<4?'type=date':'type=number step=any min=0 inputmode=decimal'} value="${esc(state.draft.fields[i])}" oninput="state.draft.fields[${i}]=this.validity.valid?this.value:'';save();rows()"></label>`).join('')+'</div></section>'
 main.innerHTML+=page?`<section><div class=line><button onclick="sortMode()">${sorting?"Done":"Reorder Products"}</button><button class=red onclick="edit()">＋ Add product</button></div><div id=rows></div></section>`:
- `<section><div class=line><b id=progress></b><button id=remaining onclick="toggleFilter()"></button></div><div class=track><div id=fill></div></div><small>Blank = uncounted · 0 = none · Tap an order quantity to override</small></section><div id=rows></div>
+ `<section><div class=line><b id=progress></b><button id=resetCounts style="color:var(--red)" onclick="resetCounts()">Reset counts</button></div><div class=track><div id=fill></div></div><div class=line><button id=remaining onclick="toggleFilter()"></button><small style="flex:1">Blank = uncounted · 0 = none<br>Tap order quantity to override</small></div></section><div id=rows></div>
  <div class="dock line"><div><b id=total></b><small id=mini></small></div><button id=nextCount onmousedown="event.preventDefault()" ontouchstart="event.preventDefault();nextCountInput()" onclick="nextCountInput()">Next ↓</button><button class=red onclick="review()">Review order</button></div>`
 rows()}
 let lastInput
@@ -962,7 +962,19 @@ function badge(p){
  return p.excess>0?'0<small>+'+(p.excess<.005?'&lt;0.01':fixed(p.excess,2))+' extra</small>':'0<small>Enough</small>'
 }
 function tone(p){return p.order==null?'':p.order>0?'need':p.excess>0?'surplus':'enough'}
+function resetCounts(){
+ if(page!==0||!confirm('Clear all on-hand counts and manual order overrides for this draft? Store, delivery date, sales, mappings and saved orders will stay unchanged.'))return
+ state.draft.counts={}
+ delete state.draft.overrides
+ delete state.draft.imported
+ save()
+ filter=false
+ collapsed.clear()
+ lastInput=null
+ render()
+}
 function updateProgress(list){
+ find('resetCounts').disabled=!list.some(p=>p.count!=='')&&!Object.keys(state.draft.overrides||{}).length&&!state.draft.imported?.length
  const n=list.filter(p=>p.count==='').length
  find('progress').textContent=(list.length-n)+' / '+list.length+' counted'
  find('fill').style.width=(list.length?100*(list.length-n)/list.length:0)+'%'
